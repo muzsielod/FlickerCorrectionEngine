@@ -2,6 +2,15 @@
   "name": "flicker-correction-engine",
   "version-string": "0.1.0",
   "dependencies": [
-    "opencv4"
+    {
+      "name": "opencv4",
+      "default-features": false,
+      "features": [
+        "jpeg",
+        "png",
+        "tiff",
+        "thread"
+      ]
+    }
   ]
 }
