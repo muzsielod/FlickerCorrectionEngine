@@ -17,7 +17,9 @@ A conservative post-processing engine for detecting and reducing horizontal expo
 
 The first implementation targets JPEG, PNG and TIFF through OpenCV. ARW decoding is intentionally deferred until the JPEG correction engine has been validated against full-resolution A6400 examples. RAW support will require a dedicated decoder such as LibRaw and a separate RAW-domain processing path.
 
-The algorithm is deliberately conservative. It analyses a robust per-row log-luminance profile, removes broad vertical scene trends, checks both narrow-band spectral concentration and repeat correlation across the frame, and applies a bounded inverse row gain. Requiring repeated structure helps reject isolated horizontal scene edges. This is not a universal reconstruction method: clipped bands, strong subject edges, mixed lighting, and spatially local flicker may not be recoverable from a single image. Always compare the result with the original.
+The algorithm estimates a common row-wise illumination signal by removing each image column's slowly varying vertical content before aggregating the residual across the row. It then checks spectral concentration and repeat correlation, supports wider band spacing (up to 1,024 rows by default, subject to at least three repeats in the frame), fits the coherent periodic component, and applies a bounded inverse row gain. This is intended to avoid relying on one global row-median profile, which can be dominated by a portrait subject or background.
+
+A no-detection result is now a byte-for-byte copy when input and output formats match: it does not re-encode JPEG pixels or discard metadata. For corrected JPEGs, the CLI writes at quality 100 and copies the original JPEG APP/COM segments (including EXIF/XMP, ICC and IPTC metadata) into the corrected file. This is not a universal reconstruction method: clipped bands, strong horizontal scene structures, mixed lighting, and spatially local flicker may not be recoverable from a single image. Always compare the result with the original.
 
 The initial OpenCV command-line path decodes to 8-bit colour pixels. It does not yet preserve all camera metadata/EXIF fields, and it is not a replacement for a RAW processor. The desktop application must address metadata retention before being treated as a finished photo workflow.
 
@@ -82,9 +84,9 @@ The tool reports its estimated periodicity/confidence and whether correction was
 ## Roadmap
 
 1. [x] Establish project structure and GPL-2.0-or-later licensing.
-2. [x] Implement the first conservative row-profile correction engine and CLI.
+2. [x] Implement the common-mode row-profile correction engine and CLI, including wide-period flicker detection.
 3. [x] Add synthetic regression tests and Windows/Linux CI configuration.
-4. [ ] Validate the correction against original-resolution A6400 JPEGs showing the artefact.
+4. [ ] Validate correction strength and false-positive behaviour against original-resolution A6400 JPEGs showing the artefact.
 5. [x] Add an initial Windows GUI with original/corrected previews and one-click processing.
 6. [ ] Improve metadata preservation, add higher-bit-depth processing and validate with original-resolution A6400 JPEGs.
 7. [ ] Build a Photoshop UXP Hybrid panel around the same native C++ engine.
