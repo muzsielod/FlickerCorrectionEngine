@@ -77,7 +77,10 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Test native engine
-        run: ctest --test-dir build -C Release --output-on-failure
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:OPENCV_BIN;$env:PATH"
+          ctest --test-dir build -C Release --output-on-failure
 
       - name: Publish Windows desktop app
         run: dotnet publish windows/FlickerCorrectionApp/FlickerCorrectionApp.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
