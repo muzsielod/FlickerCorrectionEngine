@@ -1,0 +1,112 @@
+name: Package Windows App
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/**"
+      - "include/**"
+      - "app/**"
+      - "tests/**"
+      - "windows/**"
+      - "CMakeLists.txt"
+      - "vcpkg.json"
+      - "scripts/build-windows.ps1"
+      - ".github/workflows/package-windows.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Bootstrap vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git "$env:RUNNER_TEMP/vcpkg"
+          & "$env:RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          "VCPKG_ROOT=$env:RUNNER_TEMP/vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Configure native engine
+        run: cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build native engine
+        run: cmake --build build --config Release --parallel
+
+      - name: Test native engine
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Publish Windows desktop app
+        run: dotnet publish windows/FlickerCorrectionApp/FlickerCorrectionApp.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
+
+      - name: Assemble portable application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $engine = "build/Release/flicker-correct.exe"
+          if (!(Test-Path $engine)) { $engine = "build/flicker-correct.exe" }
+          if (!(Test-Path $engine)) { throw "Native flicker-correct executable was not built." }
+
+          $engineDir = "publish/engine"
+          New-Item -ItemType Directory -Force -Path $engineDir | Out-Null
+          Copy-Item $engine $engineDir
+
+          $vcpkgBin = "build/vcpkg_installed/x64-windows/bin"
+          if (!(Test-Path $vcpkgBin)) { throw "vcpkg OpenCV runtime directory not found: $vcpkgBin" }
+          $dlls = Get-ChildItem $vcpkgBin -Filter "*.dll"
+          if ($dlls.Count -eq 0) { throw "No runtime DLLs found in $vcpkgBin" }
+          $dlls | Copy-Item -Destination $engineDir
+
+          Copy-Item LICENSE publish/LICENSE
+          Copy-Item windows/README.md publish/README.txt
+
+          @'
+          FlickerCorrection - Windows x64 portable build
+
+          1. Extract the complete ZIP folder.
+          2. Double-click FlickerCorrection.exe.
+          3. Choose Open photograph.
+          4. Click Process.
+          5. The corrected copy is written next to your original photo.
+
+          The original file is never overwritten. The first release supports JPEG,
+          PNG, TIFF and BMP. ARW/RAW is not supported yet.
+
+          This is an experimental first build. Compare the output with the original.
+          If no clear periodic flicker signature is detected, the image may be left
+          unchanged. Severe clipped or localised artefacts may not be recoverable.
+
+          License: GNU GPL version 2 or (at your option) any later version.
+          See LICENSE.
+          '@ | Set-Content publish/START-HERE.txt
+
+      - name: Create portable ZIP
+        shell: pwsh
+        run: |
+          if (Test-Path FlickerCorrection-Windows-x64.zip) {
+            Remove-Item FlickerCorrection-Windows-x64.zip -Force
+          }
+          Compress-Archive -Path publish/* -DestinationPath FlickerCorrection-Windows-x64.zip -CompressionLevel Optimal
+
+      - name: Upload Windows application
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlickerCorrection-Windows-x64
+          path: FlickerCorrection-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
