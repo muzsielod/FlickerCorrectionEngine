@@ -48,11 +48,9 @@
                                    Foreground="#747D89" HorizontalAlignment="Center"
                                    VerticalAlignment="Center" TextAlignment="Center"
                                    TextWrapping="Wrap"/>
-                        <ScrollViewer HorizontalScrollBarVisibility="Auto"
-                                      VerticalScrollBarVisibility="Auto">
-                            <Image x:Name="OriginalImage" Stretch="Uniform"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </ScrollViewer>
+                        <Viewbox Stretch="Uniform">
+                            <Image x:Name="OriginalImage" Stretch="Uniform"/>
+                        </Viewbox>
                     </Grid>
                 </Border>
             </Grid>
@@ -71,11 +69,9 @@
                                    Foreground="#747D89" HorizontalAlignment="Center"
                                    VerticalAlignment="Center" TextAlignment="Center"
                                    TextWrapping="Wrap"/>
-                        <ScrollViewer HorizontalScrollBarVisibility="Auto"
-                                      VerticalScrollBarVisibility="Auto">
-                            <Image x:Name="CorrectedImage" Stretch="Uniform"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </ScrollViewer>
+                        <Viewbox Stretch="Uniform">
+                            <Image x:Name="CorrectedImage" Stretch="Uniform"/>
+                        </Viewbox>
                     </Grid>
                 </Border>
             </Grid>
