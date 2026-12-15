@@ -41,7 +41,7 @@ struct CorrectionOptions {
     double max_correction_stops = 0.35;
 
     // Longest banding period considered by the initial detector, in pixels.
-    int max_period_rows = 256;
+    int max_period_rows = 1024;
 
     // Explicitly bypass the detector confidence gate. Use only after visual
     // confirmation; this cannot reconstruct clipped or missing information.
