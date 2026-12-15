@@ -61,10 +61,13 @@ jobs:
 
           $config = Get-ChildItem $opencvRoot -Filter "OpenCVConfig.cmake" -Recurse -File | Select-Object -First 1
           if (-not $config) { throw "OpenCVConfig.cmake was not found in the extracted distribution." }
-          $opencvDll = Get-ChildItem $opencvRoot -Filter "opencv*.dll" -Recurse -File | Select-Object -First 1
+          $opencvDll = Get-ChildItem $opencvRoot -Filter "opencv_world*.dll" -Recurse -File | Select-Object -First 1
+          if (-not $opencvDll) {
+            $opencvDll = Get-ChildItem $opencvRoot -Filter "opencv_core*.dll" -Recurse -File | Select-Object -First 1
+          }
           if (-not $opencvDll) {
             $opencvLayout = Get-ChildItem $opencvRoot -Directory -Recurse | Select-Object -ExpandProperty FullName
-            throw "OpenCV runtime DLLs were not found. Extracted directories: $($opencvLayout -join '; ')"
+            throw "OpenCV core/world runtime DLLs were not found. Extracted directories: $($opencvLayout -join '; ')"
           }
 
           "OPENCV_DIR=$($config.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
