@@ -1,0 +1,23 @@
+name: Windows Application
+
+on:
+  push:
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows-app.yml"
+  pull_request:
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows-app.yml"
+
+jobs:
+  build-wpf:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build WPF application
+        run: dotnet build windows/FlickerCorrectionApp/FlickerCorrectionApp.csproj -c Release
