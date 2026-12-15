@@ -17,12 +17,17 @@
 
 #include <opencv2/imgcodecs.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -35,6 +40,113 @@ void printUsage() {
         << "  flicker-correct <input-image> <output-image> [--strength 0.0..1.0] [--force]\n\n"
         << "Supported input: formats readable by OpenCV as 8-bit colour images.\n"
         << "The input is never overwritten. Review output against the original.\n";
+}
+
+bool isJpegPath(const std::filesystem::path& path) {
+    std::string extension = path.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return extension == ".jpg" || extension == ".jpeg";
+}
+
+std::vector<unsigned char> readBinaryFile(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) {
+        throw std::runtime_error("Could not read file: " + path.string());
+    }
+    return std::vector<unsigned char>(
+        std::istreambuf_iterator<char>(input),
+        std::istreambuf_iterator<char>());
+}
+
+void writeBinaryFile(
+    const std::filesystem::path& path,
+    const std::vector<unsigned char>& bytes
+) {
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        throw std::runtime_error("Could not write file: " + path.string());
+    }
+    output.write(reinterpret_cast<const char*>(bytes.data()),
+        static_cast<std::streamsize>(bytes.size()));
+    if (!output) {
+        throw std::runtime_error("Failed while writing file: " + path.string());
+    }
+}
+
+bool preserveJpegMetadata(
+    const std::filesystem::path& source_path,
+    const std::filesystem::path& output_path
+) {
+    const auto source = readBinaryFile(source_path);
+    auto output = readBinaryFile(output_path);
+    const auto isJpeg = [](const std::vector<unsigned char>& bytes) {
+        return bytes.size() >= 4 &&
+            bytes[0] == 0xFF && bytes[1] == 0xD8;
+    };
+    if (!isJpeg(source) || !isJpeg(output)) {
+        return false;
+    }
+
+    // Copy EXIF/XMP (APP1), ICC (APP2), IPTC (APP13), Adobe (APP14),
+    // other APP metadata and COM segments from the original JPEG.
+    std::vector<unsigned char> metadata;
+    std::size_t position = 2;
+    while (position + 1 < source.size()) {
+        const std::size_t marker_start = position;
+        if (source[position] != 0xFF) break;
+        while (position < source.size() && source[position] == 0xFF) ++position;
+        if (position >= source.size()) break;
+
+        const unsigned char marker = source[position++];
+        if (marker == 0xDA || marker == 0xD9) break;
+        if (marker == 0xD8 || marker == 0x01 ||
+            (marker >= 0xD0 && marker <= 0xD7)) continue;
+        if (position + 2 > source.size()) break;
+
+        const std::size_t segment_length =
+            (static_cast<std::size_t>(source[position]) << 8) |
+            static_cast<std::size_t>(source[position + 1]);
+        if (segment_length < 2 || position + segment_length > source.size()) break;
+
+        if ((marker >= 0xE1 && marker <= 0xEF) || marker == 0xFE) {
+            metadata.insert(metadata.end(),
+                source.begin() + static_cast<std::ptrdiff_t>(marker_start),
+                source.begin() + static_cast<std::ptrdiff_t>(position + segment_length));
+        }
+        position += segment_length;
+    }
+
+    if (metadata.empty()) return true;
+
+    // Keep the new JPEG's JFIF APP0 header, then insert original metadata
+    // before quantisation/Huffman tables and the image scan.
+    position = 2;
+    if (position + 4 <= output.size() && output[position] == 0xFF) {
+        std::size_t marker_position = position;
+        while (marker_position < output.size() && output[marker_position] == 0xFF)
+            ++marker_position;
+        if (marker_position < output.size() && output[marker_position] == 0xE0 &&
+            marker_position + 3 <= output.size()) {
+            const std::size_t length_position = marker_position + 1;
+            const std::size_t segment_length =
+                (static_cast<std::size_t>(output[length_position]) << 8) |
+                static_cast<std::size_t>(output[length_position + 1]);
+            const std::size_t segment_end = length_position + segment_length;
+            if (segment_length >= 2 && segment_end <= output.size())
+                position = segment_end;
+        }
+    }
+
+    std::vector<unsigned char> combined;
+    combined.reserve(output.size() + metadata.size());
+    combined.insert(combined.end(), output.begin(),
+        output.begin() + static_cast<std::ptrdiff_t>(position));
+    combined.insert(combined.end(), metadata.begin(), metadata.end());
+    combined.insert(combined.end(),
+        output.begin() + static_cast<std::ptrdiff_t>(position), output.end());
+    writeBinaryFile(output_path, combined);
+    return true;
 }
 
 bool samePath(const std::filesystem::path& first,
@@ -106,7 +218,11 @@ int main(int argc, char** argv) {
     }
 
     try {
-        const cv::Mat source = cv::imread(input_path.string(), cv::IMREAD_COLOR);
+        // Keep the stored sensor orientation unchanged; the original EXIF
+        // orientation tag remains valid when it is copied to corrected JPEGs.
+        const cv::Mat source = cv::imread(
+            input_path.string(),
+            cv::IMREAD_COLOR | cv::IMREAD_IGNORE_ORIENTATION);
         if (source.empty()) {
             std::cerr << "Error: could not read input image: " << input_path << '\n';
             return 1;
@@ -116,9 +232,38 @@ int main(int argc, char** argv) {
         const cv::Mat corrected =
             fce::correctHorizontalFlicker(source, options, &diagnostics);
 
-        if (!cv::imwrite(output_path.string(), corrected)) {
-            std::cerr << "Error: could not write output image: " << output_path << '\n';
-            return 1;
+        std::string input_extension = input_path.extension().string();
+        std::string output_extension = output_path.extension().string();
+        std::transform(input_extension.begin(), input_extension.end(),
+            input_extension.begin(),
+            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        std::transform(output_extension.begin(), output_extension.end(),
+            output_extension.begin(),
+            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+
+        if (diagnostics.status != fce::CorrectionStatus::Corrected &&
+            input_extension == output_extension) {
+            // A no-op is a byte-for-byte pass-through. Do not re-encode JPEG
+            // pixels or discard ICC/EXIF metadata when the detector rejects it.
+            std::filesystem::copy_file(
+                input_path, output_path,
+                std::filesystem::copy_options::overwrite_existing);
+        } else {
+            std::vector<int> write_options;
+            if (isJpegPath(output_path)) {
+                write_options = {cv::IMWRITE_JPEG_QUALITY, 100};
+            }
+
+            if (!cv::imwrite(output_path.string(), corrected, write_options)) {
+                std::cerr << "Error: could not write output image: " << output_path << '\n';
+                return 1;
+            }
+
+            if (isJpegPath(input_path) && isJpegPath(output_path)) {
+                if (!preserveJpegMetadata(input_path, output_path)) {
+                    std::cerr << "Warning: JPEG metadata could not be preserved.\n";
+                }
+            }
         }
 
         std::cout << std::fixed << std::setprecision(3)
