@@ -35,15 +35,37 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      - name: Bootstrap vcpkg
+      - name: Download verified OpenCV Windows binaries
         shell: pwsh
         run: |
-          git clone https://github.com/microsoft/vcpkg.git "$env:RUNNER_TEMP/vcpkg"
-          & "$env:RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat" -disableMetrics
-          "VCPKG_ROOT=$env:RUNNER_TEMP/vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "opencv-4.14.0-windows.exe"
+          Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/opencvlibrary/4.14.0/opencv-4.14.0-windows.exe" -OutFile $archive
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = "5f266a8b73bed535962d7e861a6457e32a0dd5f463ad0a7cf8707a135469be63"
+          if ($actual -ne $expected) {
+            throw "OpenCV archive SHA-256 mismatch. Expected $expected, received $actual"
+          }
+
+          $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+          if (-not $sevenZip) { $sevenZip = "C:\Program Files\7-Zip\7z.exe" }
+          if (-not (Test-Path $sevenZip)) { throw "7-Zip was not found on the build runner." }
+
+          $opencvRoot = Join-Path $env:RUNNER_TEMP "opencv"
+          New-Item -ItemType Directory -Force -Path $opencvRoot | Out-Null
+          & $sevenZip x $archive "-o$opencvRoot" -y
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract the OpenCV distribution." }
+
+          $config = Get-ChildItem $opencvRoot -Filter "OpenCVConfig.cmake" -Recurse -File | Select-Object -First 1
+          if (-not $config) { throw "OpenCVConfig.cmake was not found in the extracted distribution." }
+          $coreDll = Get-ChildItem $opencvRoot -Filter "opencv_core*.dll" -Recurse -File | Select-Object -First 1
+          if (-not $coreDll) { throw "OpenCV runtime DLLs were not found." }
+
+          "OPENCV_DIR=$($config.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "OPENCV_BIN=$($coreDll.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Configure native engine
-        run: cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -DOpenCV_DIR="$env:OPENCV_DIR" -DCMAKE_BUILD_TYPE=Release
 
       - name: Build native engine
         run: cmake --build build --config Release --parallel
@@ -66,10 +88,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path $engineDir | Out-Null
           Copy-Item $engine $engineDir
 
-          $vcpkgBin = "build/vcpkg_installed/x64-windows/bin"
-          if (!(Test-Path $vcpkgBin)) { throw "vcpkg OpenCV runtime directory not found: $vcpkgBin" }
-          $dlls = Get-ChildItem $vcpkgBin -Filter "*.dll"
-          if ($dlls.Count -eq 0) { throw "No runtime DLLs found in $vcpkgBin" }
+          $dlls = Get-ChildItem $env:OPENCV_BIN -Filter "*.dll"
+          if ($dlls.Count -eq 0) { throw "No OpenCV runtime DLLs found in $env:OPENCV_BIN" }
           $dlls | Copy-Item -Destination $engineDir
 
           Copy-Item LICENSE publish/LICENSE
