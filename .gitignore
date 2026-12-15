@@ -13,3 +13,5 @@
 *.exp
 .DS_Store
 Thumbs.db
+/publish/
+/vcpkg_installed/
