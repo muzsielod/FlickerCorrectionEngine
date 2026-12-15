@@ -72,7 +72,7 @@ public partial class MainWindow : Window
         var dialog = new OpenFileDialog
         {
             Title = "Open photograph",
-            Filter = "Photographs|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp;*.webp|All files|*.*",
+            Filter = "Photographs|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp|All files|*.*",
             CheckFileExists = true,
             Multiselect = false
         };
