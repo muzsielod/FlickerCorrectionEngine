@@ -17,7 +17,9 @@ A conservative post-processing engine for detecting and reducing horizontal expo
 
 The first implementation targets JPEG, PNG and TIFF through OpenCV. ARW decoding is intentionally deferred until the JPEG correction engine has been validated against full-resolution A6400 examples. RAW support will require a dedicated decoder such as LibRaw and a separate RAW-domain processing path.
 
-The algorithm is deliberately conservative. It analyses a robust per-row log-luminance profile, removes broad vertical scene trends, checks for narrow-band periodic structure, and applies a bounded inverse row gain. This is not a universal reconstruction method: clipped bands, strong subject edges, mixed lighting, and spatially local flicker may not be recoverable from a single image. Always compare the result with the original.
+The algorithm is deliberately conservative. It analyses a robust per-row log-luminance profile, removes broad vertical scene trends, checks both narrow-band spectral concentration and repeat correlation across the frame, and applies a bounded inverse row gain. Requiring repeated structure helps reject isolated horizontal scene edges. This is not a universal reconstruction method: clipped bands, strong subject edges, mixed lighting, and spatially local flicker may not be recoverable from a single image. Always compare the result with the original.
+
+The initial OpenCV command-line path decodes to 8-bit colour pixels. It does not yet preserve all camera metadata/EXIF fields, and it is not a replacement for a RAW processor. The desktop application must address metadata retention before being treated as a finished photo workflow.
 
 ## Build
 
@@ -67,10 +69,10 @@ The tool reports its estimated periodicity/confidence and whether correction was
 
 ## Roadmap
 
-1. [x] Establish project structure and licensing.
-2. [ ] Implement the first conservative row-profile correction engine.
-3. [ ] Add synthetic regression tests and Windows/Linux CI.
-4. [ ] Validate with original-resolution A6400 JPEGs showing the artefact.
+1. [x] Establish project structure and GPL-2.0-or-later licensing.
+2. [x] Implement the first conservative row-profile correction engine and CLI.
+3. [x] Add synthetic regression tests and Windows/Linux CI configuration.
+4. [ ] Validate the correction against original-resolution A6400 JPEGs showing the artefact.
 5. [ ] Add a Windows GUI with preview, before/after comparison, strength control and batch processing.
 6. [ ] Add ARW support and evaluate RAW-domain correction.
 7. [ ] Integrate the validated engine into Darkroom PC.
