@@ -40,11 +40,14 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $archive = Join-Path $env:RUNNER_TEMP "opencv-4.14.0-windows.exe"
-          Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/opencvlibrary/4.14.0/opencv-4.14.0-windows.exe" -OutFile $archive
+          curl.exe -L --fail --retry 3 --retry-delay 2 "https://netix.dl.sourceforge.net/project/opencvlibrary/4.14.0/opencv-4.14.0-windows.exe" -o $archive
+          if ($LASTEXITCODE -ne 0) { throw "OpenCV download failed." }
+          $size = (Get-Item $archive).Length
+          if ($size -lt 100MB) { throw "OpenCV download is unexpectedly small ($size bytes); the mirror did not return the archive." }
           $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
           $expected = "5f266a8b73bed535962d7e861a6457e32a0dd5f463ad0a7cf8707a135469be63"
           if ($actual -ne $expected) {
-            throw "OpenCV archive SHA-256 mismatch. Expected $expected, received $actual"
+            throw "OpenCV archive SHA-256 mismatch. Expected $expected, received $actual (size: $size bytes)"
           }
 
           $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
