@@ -61,11 +61,14 @@ jobs:
 
           $config = Get-ChildItem $opencvRoot -Filter "OpenCVConfig.cmake" -Recurse -File | Select-Object -First 1
           if (-not $config) { throw "OpenCVConfig.cmake was not found in the extracted distribution." }
-          $coreDll = Get-ChildItem $opencvRoot -Filter "opencv_core*.dll" -Recurse -File | Select-Object -First 1
-          if (-not $coreDll) { throw "OpenCV runtime DLLs were not found." }
+          $opencvDll = Get-ChildItem $opencvRoot -Filter "opencv*.dll" -Recurse -File | Select-Object -First 1
+          if (-not $opencvDll) {
+            $opencvLayout = Get-ChildItem $opencvRoot -Directory -Recurse | Select-Object -ExpandProperty FullName
+            throw "OpenCV runtime DLLs were not found. Extracted directories: $($opencvLayout -join '; ')"
+          }
 
           "OPENCV_DIR=$($config.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "OPENCV_BIN=$($coreDll.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "OPENCV_BIN=$($opencvDll.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Configure native engine
         run: cmake -S . -B build -DOpenCV_DIR="$env:OPENCV_DIR" -DCMAKE_BUILD_TYPE=Release
