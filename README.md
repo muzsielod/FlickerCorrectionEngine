@@ -2,7 +2,7 @@
 
 A conservative post-processing engine for detecting and reducing horizontal exposure banding caused by flickering indoor lighting interacting with rolling-shutter sensor readout. The initial target is photographs from the Sony A6400, while keeping the processing core camera-independent.
 
-> **Development status: experimental.** The first milestone is a C++ processing library and command-line tool. It is not a Sony camera firmware plugin and does not change files in place. A Windows desktop interface and direct ARW/RAW support are later milestones.
+> **Development status: experimental.** The repository contains a C++ processing library, command-line tool, and an initial one-click Windows WPF interface. It is not a Sony camera firmware plugin and does not change source files in place. A Photoshop UXP Hybrid panel and direct ARW/RAW support are later milestones.
 
 ## Goals
 
@@ -48,6 +48,18 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ~~~
 
+## Windows application
+
+An initial WPF interface is available under `windows/FlickerCorrectionApp`. It provides a simple workflow: open a photograph, click **Process**, and receive a corrected copy beside the original. The original is never overwritten.
+
+See [windows/README.md](windows/README.md) for requirements and packaging instructions. On Windows, set `VCPKG_ROOT` and run:
+
+~~~powershell
+.\scripts\build-windows.ps1
+~~~
+
+The packaged application and its native engine are written to `publish`.
+
 ## Command line
 
 ~~~text
@@ -73,9 +85,11 @@ The tool reports its estimated periodicity/confidence and whether correction was
 2. [x] Implement the first conservative row-profile correction engine and CLI.
 3. [x] Add synthetic regression tests and Windows/Linux CI configuration.
 4. [ ] Validate the correction against original-resolution A6400 JPEGs showing the artefact.
-5. [ ] Add a Windows GUI with preview, before/after comparison, strength control and batch processing.
-6. [ ] Add ARW support and evaluate RAW-domain correction.
-7. [ ] Integrate the validated engine into Darkroom PC.
+5. [x] Add an initial Windows GUI with original/corrected previews and one-click processing.
+6. [ ] Improve metadata preservation, add higher-bit-depth processing and validate with original-resolution A6400 JPEGs.
+7. [ ] Build a Photoshop UXP Hybrid panel around the same native C++ engine.
+8. [ ] Add ARW support and evaluate RAW-domain correction.
+9. [ ] Integrate the validated engine into Darkroom PC.
 
 ## License
 
