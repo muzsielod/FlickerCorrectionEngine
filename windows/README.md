@@ -11,9 +11,11 @@ FlickerCorrection is a small WPF front end for the C++ correction engine.
 4. The corrected copy appears beside the original preview. The source file is
    never overwritten.
 
-The initial UI uses the conservative automatic detector at 80% correction
-strength. If no periodic horizontal banding is detected, the engine deliberately
-leaves the image unchanged.
+The initial UI uses the common-mode row detector at 80% correction strength.
+It analyses each column's vertical brightness variation, then looks for repeated
+row changes shared across the image. If no sufficiently reliable periodic
+banding is detected, the engine copies the source file byte-for-byte when the
+output extension matches; it does not re-encode an unchanged JPEG.
 
 ## Build and package
 
@@ -33,7 +35,8 @@ DLLs together.
 ## Current limitations
 
 - The native engine currently decodes 8-bit BGR images through OpenCV.
-- It does not yet retain all camera EXIF metadata.
+- Corrected JPEGs retain the source APP/COM metadata segments (including EXIF,
+  XMP and ICC profiles); non-JPEG metadata retention is not yet implemented.
 - Sony ARW files are not supported by this first UI build.
 - The output is a corrected raster copy, not a Photoshop adjustment layer.
 - Compare the result with the original. Strong clipping, localised flicker and
