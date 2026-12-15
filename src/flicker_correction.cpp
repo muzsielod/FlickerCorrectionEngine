@@ -150,36 +150,103 @@ std::vector<double> estimateRowProfile(const cv::Mat& image) {
 DetectionResult detectPeriodicRows(const cv::Mat& image, int max_period_rows) {
     DetectionResult result;
     const int height = image.rows;
+    const int width = image.cols;
+    const auto& decode = decodeLut();
 
-    const std::vector<double> row_profile = estimateRowProfile(image);
-    std::vector<double> broad_trend;
-    const double trend_sigma = std::max(3.0, static_cast<double>(height) * 0.015);
-    gaussianSmooth(row_profile, broad_trend, trend_sigma);
+    // Estimate a common row-wise illumination signal. For each column, remove
+    // its own slowly varying vertical scene content first. A flicker band
+    // affects most columns at the same row; facial features and other local
+    // image details generally do not. This is more robust than taking one
+    // median brightness value across an entire row.
+    cv::Mat log_luminance(height, width, CV_32F);
+    for (int y = 0; y < height; ++y) {
+        const cv::Vec3b* input_row = image.ptr<cv::Vec3b>(y);
+        float* output_row = log_luminance.ptr<float>(y);
+
+        for (int x = 0; x < width; ++x) {
+            const double blue = decode[input_row[x][0]];
+            const double green = decode[input_row[x][1]];
+            const double red = decode[input_row[x][2]];
+            const double luminance =
+                0.0722 * blue + 0.7152 * green + 0.2126 * red;
+            output_row[x] = static_cast<float>(
+                std::log(std::max(luminance, kLogFloor)));
+        }
+    }
+
+    cv::Mat vertical_baseline;
+    const double vertical_sigma =
+        std::max(5.0, static_cast<double>(height) * 0.03);
+    cv::GaussianBlur(
+        log_luminance,
+        vertical_baseline,
+        cv::Size(1, 0),
+        0.0,
+        vertical_sigma,
+        cv::BORDER_REPLICATE
+    );
 
     result.row_residual.resize(static_cast<std::size_t>(height));
-    double sum_squares = 0.0;
-    double mean = 0.0;
+    std::vector<double> samples;
+    samples.reserve(static_cast<std::size_t>(width));
 
     for (int y = 0; y < height; ++y) {
-        const double residual =
-            row_profile[static_cast<std::size_t>(y)] -
-            broad_trend[static_cast<std::size_t>(y)];
-        result.row_residual[static_cast<std::size_t>(y)] = residual;
-        mean += residual;
+        const float* log_row = log_luminance.ptr<float>(y);
+        const float* baseline_row = vertical_baseline.ptr<float>(y);
+        samples.clear();
+
+        for (int x = 0; x < width; ++x) {
+            const double luminance = std::exp(log_row[x]);
+            if (luminance > 0.003 && luminance < 0.995) {
+                samples.push_back(
+                    static_cast<double>(log_row[x] - baseline_row[x]));
+            }
+        }
+
+        // If a row contains very little mid-tone information, use all
+        // non-black pixels rather than inventing a profile value.
+        if (samples.size() < static_cast<std::size_t>(std::max(8, width / 32))) {
+            samples.clear();
+            for (int x = 0; x < width; ++x) {
+                if (std::exp(log_row[x]) > kLogFloor) {
+                    samples.push_back(
+                        static_cast<double>(log_row[x] - baseline_row[x]));
+                }
+            }
+        }
+
+        if (samples.empty()) {
+            result.row_residual[static_cast<std::size_t>(y)] = 0.0;
+            continue;
+        }
+
+        const auto middle = samples.begin() +
+            static_cast<std::ptrdiff_t>(samples.size() / 2);
+        std::nth_element(samples.begin(), middle, samples.end());
+        result.row_residual[static_cast<std::size_t>(y)] = *middle;
+    }
+
+    double mean = 0.0;
+    for (double value : result.row_residual) {
+        mean += value;
     }
     mean /= static_cast<double>(height);
 
-    for (double& residual : result.row_residual) {
-        residual -= mean;
-        sum_squares += residual * residual;
+    double sum_squares = 0.0;
+    for (double& value : result.row_residual) {
+        value -= mean;
+        sum_squares += value * value;
     }
-    result.profile_rms = std::sqrt(sum_squares / static_cast<double>(height));
+    result.profile_rms =
+        std::sqrt(sum_squares / static_cast<double>(height));
 
     if (result.profile_rms < 1.0e-8) {
         return result;
     }
 
-    // A Hann window limits spectral leakage from the finite image boundary.
+    // Window the common-mode row signal before the DFT. Wider band spacing
+    // is supported; the previous 256-row ceiling rejected broad indoor-light
+    // flicker patterns in high-resolution photographs.
     cv::Mat spectrum_input(height, 1, CV_32F);
     for (int y = 0; y < height; ++y) {
         const double hann = height > 1
@@ -194,10 +261,13 @@ DetectionResult detectPeriodicRows(const cv::Mat& image, int max_period_rows) {
     cv::Mat spectrum;
     cv::dft(spectrum_input, spectrum, cv::DFT_COMPLEX_OUTPUT);
 
-    const int min_period = std::clamp(max_period_rows, 2, std::max(2, height / 2));
-    // Require at least three repeats in the frame. A single horizontal
-    // scene edge can have a strong low-frequency spectrum but is not flicker.
-    const int min_bin = std::max(3, height / min_period);
+    // Keep at least three repeats in the frame to avoid interpreting a
+    // single horizontal scene boundary as a flicker cycle.
+    const int maximum_supported_period = std::max(2, height / 3);
+    const int search_period = std::clamp(
+        max_period_rows, 2, maximum_supported_period);
+    const int min_bin = std::max(
+        3, (height + search_period - 1) / search_period);
     const int max_bin = height / 2;
     if (min_bin > max_bin) {
         return result;
@@ -230,8 +300,6 @@ DetectionResult detectPeriodicRows(const cv::Mat& image, int max_period_rows) {
         return result;
     }
 
-    // Count the peak and its immediate neighbours to accommodate Hann-window
-    // leakage. A coherent periodic signal concentrates energy in this band.
     double peak_band_power = 0.0;
     for (int bin = std::max(min_bin, strongest_bin - 1);
          bin <= std::min(max_bin, strongest_bin + 1);
@@ -249,40 +317,119 @@ DetectionResult detectPeriodicRows(const cv::Mat& image, int max_period_rows) {
     const double prominence_score =
         std::clamp((prominence - 1.5) / 18.0, 0.0, 1.0);
 
-    const int estimated_period = std::max(
+    const int spectral_period = std::max(
         2, static_cast<int>(std::lround(
             static_cast<double>(height) / strongest_bin)));
 
-    // A genuine repeating illumination pattern should correlate with itself
-    // after one period. Localised scene edges do not repeat across the frame.
-    double correlation_sum = 0.0;
-    double first_energy = 0.0;
-    double second_energy = 0.0;
-    for (int y = 0; y + estimated_period < height; ++y) {
-        const double first = result.row_residual[static_cast<std::size_t>(y)];
-        const double second =
-            result.row_residual[static_cast<std::size_t>(y + estimated_period)];
-        correlation_sum += first * second;
-        first_energy += first * first;
-        second_energy += second * second;
-    }
-    const double denominator = std::sqrt(first_energy * second_energy);
-    const double periodic_correlation = denominator > 1.0e-12
-        ? correlation_sum / denominator
-        : 0.0;
-    const double repetition_score =
-        std::clamp((periodic_correlation - 0.15) / 0.70, 0.0, 1.0);
+    // DFT resolution is coarse when only a few cycles fit in the frame.
+    // Search near the spectral estimate for the actual repeat interval rather
+    // than requiring correlation at one rounded FFT-bin period.
+    const int minimum_lag = std::max(
+        2, static_cast<int>(std::floor(spectral_period * 0.85)));
+    const int maximum_lag = std::min(
+        maximum_supported_period,
+        static_cast<int>(std::ceil(spectral_period * 1.15)));
 
+    double best_correlation = -1.0;
+    int best_period = spectral_period;
+
+    for (int lag = minimum_lag; lag <= maximum_lag; ++lag) {
+        double sum_a = 0.0;
+        double sum_b = 0.0;
+        double sum_a2 = 0.0;
+        double sum_b2 = 0.0;
+        double sum_ab = 0.0;
+        const int count = height - lag;
+
+        for (int y = 0; y < count; ++y) {
+            const double a = result.row_residual[static_cast<std::size_t>(y)];
+            const double b =
+                result.row_residual[static_cast<std::size_t>(y + lag)];
+            sum_a += a;
+            sum_b += b;
+            sum_a2 += a * a;
+            sum_b2 += b * b;
+            sum_ab += a * b;
+        }
+
+        if (count < 3) {
+            continue;
+        }
+
+        const double covariance =
+            sum_ab - (sum_a * sum_b / count);
+        const double energy_a =
+            sum_a2 - (sum_a * sum_a / count);
+        const double energy_b =
+            sum_b2 - (sum_b * sum_b / count);
+        const double denominator = std::sqrt(
+            std::max(0.0, energy_a) * std::max(0.0, energy_b));
+        const double correlation = denominator > 1.0e-12
+            ? covariance / denominator
+            : 0.0;
+
+        if (correlation > best_correlation) {
+            best_correlation = correlation;
+            best_period = lag;
+        }
+    }
+
+    const double repetition_score =
+        std::clamp((best_correlation - 0.15) / 0.70, 0.0, 1.0);
     result.confidence = std::clamp(
         concentration * repetition_score *
             (0.85 + 0.15 * prominence_score),
         0.0, 1.0);
-    result.dominant_period_rows = estimated_period;
+    result.dominant_period_rows = best_period;
 
-    // Suppress single-row profile noise before applying the measured gain.
-    std::vector<double> smoothed_residual;
-    gaussianSmooth(result.row_residual, smoothed_residual, 0.65);
-    result.row_residual = std::move(smoothed_residual);
+    // Reconstruct only the coherent periodic component. This avoids applying
+    // correction to unrelated, non-periodic row changes in the photograph.
+    constexpr int kHarmonics = 4;
+    cv::Mat design(height, kHarmonics * 2, CV_64F);
+    cv::Mat target(height, 1, CV_64F);
+
+    for (int y = 0; y < height; ++y) {
+        target.at<double>(y, 0) =
+            result.row_residual[static_cast<std::size_t>(y)];
+        for (int harmonic = 1; harmonic <= kHarmonics; ++harmonic) {
+            const double angle =
+                2.0 * kPi * harmonic * y / best_period;
+            design.at<double>(y, (harmonic - 1) * 2) = std::sin(angle);
+            design.at<double>(y, (harmonic - 1) * 2 + 1) = std::cos(angle);
+        }
+    }
+
+    cv::Mat coefficients;
+    if (!cv::solve(design, target, coefficients, cv::DECOMP_SVD)) {
+        result.confidence = 0.0;
+        result.row_residual.assign(static_cast<std::size_t>(height), 0.0);
+        return result;
+    }
+
+    double fitted_mean = 0.0;
+    for (int y = 0; y < height; ++y) {
+        double fitted = 0.0;
+        for (int harmonic = 1; harmonic <= kHarmonics; ++harmonic) {
+            const double angle =
+                2.0 * kPi * harmonic * y / best_period;
+            const double sine =
+                coefficients.at<double>((harmonic - 1) * 2, 0);
+            const double cosine =
+                coefficients.at<double>((harmonic - 1) * 2 + 1, 0);
+            fitted += sine * std::sin(angle) + cosine * std::cos(angle);
+        }
+        result.row_residual[static_cast<std::size_t>(y)] = fitted;
+        fitted_mean += fitted;
+    }
+
+    fitted_mean /= static_cast<double>(height);
+    for (double& value : result.row_residual) {
+        value -= fitted_mean;
+    }
+
+    std::vector<double> smoothed_periodic;
+    gaussianSmooth(result.row_residual, smoothed_periodic, 0.65);
+    result.row_residual = std::move(smoothed_periodic);
     return result;
 }
 
