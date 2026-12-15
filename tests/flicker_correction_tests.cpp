@@ -102,6 +102,50 @@ void testFlatImageIsLeftUnchanged() {
             "image without detected flicker must be unchanged");
 }
 
+
+void testLongPeriodFlickerIsDetectedInStructuredImage() {
+    constexpr int height = 1365;
+    constexpr int width = 192;
+    constexpr double period = 300.0;
+    constexpr double amplitude = 0.075;
+
+    cv::Mat image(height, width, CV_8UC3);
+    for (int y = 0; y < height; ++y) {
+        const double vertical_scene =
+            0.24 + 0.035 * std::sin(2.0 * 3.14159265358979323846 * y / 900.0);
+        const double flicker = std::exp(
+            amplitude * std::sin(
+                2.0 * 3.14159265358979323846 * y / period));
+
+        for (int x = 0; x < width; ++x) {
+            const double horizontal_scene = 0.82 + 0.32 *
+                static_cast<double>(x) / static_cast<double>(width);
+            const double linear = std::clamp(
+                vertical_scene * horizontal_scene * flicker, 0.005, 0.90);
+            const double encoded = linear <= 0.0031308
+                ? 12.92 * linear
+                : 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
+            const auto value = static_cast<unsigned char>(
+                std::clamp(std::lround(encoded * 255.0), 0L, 255L));
+            image.at<cv::Vec3b>(y, x) = cv::Vec3b(value, value, value);
+        }
+    }
+
+    fce::CorrectionDiagnostics diagnostics;
+    const cv::Mat corrected =
+        fce::correctHorizontalFlicker(image, {}, &diagnostics);
+
+    require(diagnostics.status == fce::CorrectionStatus::Corrected,
+            "broad, repeated flicker should be detected in a structured image");
+    require(diagnostics.confidence >= 0.18,
+            "long-period flicker confidence should pass the default gate");
+    require(diagnostics.dominant_period_rows >= 250 &&
+            diagnostics.dominant_period_rows <= 350,
+            "long-period flicker spacing should be estimated near 300 rows");
+    require(cv::countNonZero(image.reshape(1) != corrected.reshape(1)) > 0,
+            "long-period flicker correction should modify the image");
+}
+
 void testHorizontalSceneEdgeIsNotCorrectedAutomatically() {
     cv::Mat scene(256, 192, CV_8UC3);
     scene.rowRange(0, 128).setTo(cv::Scalar(55, 55, 55));
@@ -122,6 +166,7 @@ void testHorizontalSceneEdgeIsNotCorrectedAutomatically() {
 int main() {
     testPeriodicBandingIsReduced();
     testFlatImageIsLeftUnchanged();
+    testLongPeriodFlickerIsDetectedInStructuredImage();
     testHorizontalSceneEdgeIsNotCorrectedAutomatically();
     std::cout << "All FlickerCorrectionEngine tests passed.\n";
     return EXIT_SUCCESS;
