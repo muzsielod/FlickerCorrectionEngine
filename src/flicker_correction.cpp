@@ -31,6 +31,8 @@ namespace {
 constexpr double kLogFloor = 1.0e-6;
 constexpr double kPi = 3.14159265358979323846;
 
+const std::array<float, 256>& decodeLut();
+
 struct DetectionResult {
     std::vector<double> row_residual;
     double confidence = 0.0;
@@ -102,9 +104,9 @@ std::vector<double> estimateRowProfile(const cv::Mat& image) {
         const cv::Vec3b* row = image.ptr<cv::Vec3b>(y);
 
         for (int x = 0; x < width; ++x) {
-            const double blue = srgbToLinear(row[x][0] / 255.0);
-            const double green = srgbToLinear(row[x][1] / 255.0);
-            const double red = srgbToLinear(row[x][2] / 255.0);
+            const double blue = static_cast<double>(decodeLut()[row[x][0]]);
+            const double green = static_cast<double>(decodeLut()[row[x][1]]);
+            const double red = static_cast<double>(decodeLut()[row[x][2]]);
             const double luminance =
                 0.0722 * blue + 0.7152 * green + 0.2126 * red;
 
@@ -119,9 +121,9 @@ std::vector<double> estimateRowProfile(const cv::Mat& image) {
         if (samples.size() < static_cast<std::size_t>(std::max(8, width / 32))) {
             samples.clear();
             for (int x = 0; x < width; ++x) {
-                const double blue = srgbToLinear(row[x][0] / 255.0);
-                const double green = srgbToLinear(row[x][1] / 255.0);
-                const double red = srgbToLinear(row[x][2] / 255.0);
+                const double blue = static_cast<double>(decodeLut()[row[x][0]]);
+                const double green = static_cast<double>(decodeLut()[row[x][1]]);
+                const double red = static_cast<double>(decodeLut()[row[x][2]]);
                 const double luminance =
                     0.0722 * blue + 0.7152 * green + 0.2126 * red;
                 if (luminance > kLogFloor) {
@@ -193,7 +195,9 @@ DetectionResult detectPeriodicRows(const cv::Mat& image, int max_period_rows) {
     cv::dft(spectrum_input, spectrum, cv::DFT_COMPLEX_OUTPUT);
 
     const int min_period = std::clamp(max_period_rows, 2, std::max(2, height / 2));
-    const int min_bin = std::max(2, height / min_period);
+    // Require at least three repeats in the frame. A single horizontal
+    // scene edge can have a strong low-frequency spectrum but is not flicker.
+    const int min_bin = std::max(3, height / min_period);
     const int max_bin = height / 2;
     if (min_bin > max_bin) {
         return result;
@@ -245,11 +249,35 @@ DetectionResult detectPeriodicRows(const cv::Mat& image, int max_period_rows) {
     const double prominence_score =
         std::clamp((prominence - 1.5) / 18.0, 0.0, 1.0);
 
-    result.confidence = std::clamp(
-        0.75 * concentration + 0.25 * prominence_score, 0.0, 1.0);
-    result.dominant_period_rows = std::max(
+    const int estimated_period = std::max(
         2, static_cast<int>(std::lround(
             static_cast<double>(height) / strongest_bin)));
+
+    // A genuine repeating illumination pattern should correlate with itself
+    // after one period. Localised scene edges do not repeat across the frame.
+    double correlation_sum = 0.0;
+    double first_energy = 0.0;
+    double second_energy = 0.0;
+    for (int y = 0; y + estimated_period < height; ++y) {
+        const double first = result.row_residual[static_cast<std::size_t>(y)];
+        const double second =
+            result.row_residual[static_cast<std::size_t>(y + estimated_period)];
+        correlation_sum += first * second;
+        first_energy += first * first;
+        second_energy += second * second;
+    }
+    const double denominator = std::sqrt(first_energy * second_energy);
+    const double periodic_correlation = denominator > 1.0e-12
+        ? correlation_sum / denominator
+        : 0.0;
+    const double repetition_score =
+        std::clamp((periodic_correlation - 0.15) / 0.70, 0.0, 1.0);
+
+    result.confidence = std::clamp(
+        concentration * repetition_score *
+            (0.85 + 0.15 * prominence_score),
+        0.0, 1.0);
+    result.dominant_period_rows = estimated_period;
 
     // Suppress single-row profile noise before applying the measured gain.
     std::vector<double> smoothed_residual;
