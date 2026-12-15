@@ -1,0 +1,15 @@
+/build/
+/out/
+/.vs/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.pch
+*.exe
+*.dll
+*.lib
+*.exp
+.DS_Store
+Thumbs.db
