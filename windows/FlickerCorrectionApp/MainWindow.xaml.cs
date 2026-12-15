@@ -36,18 +36,23 @@ public partial class MainWindow : Window
 
     private static string? FindEngine()
     {
-        var baseDirectory = AppContext.BaseDirectory;
-        var candidates = new[]
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var depth = 0; directory is not null && depth < 8; depth++, directory = directory.Parent)
         {
-            Path.Combine(baseDirectory, "engine", "flicker-correct.exe"),
-            Path.Combine(baseDirectory, "flicker-correct.exe"),
-            Path.GetFullPath(Path.Combine(baseDirectory, "..", "..", "..", "..",
-                "build", "Release", "flicker-correct.exe")),
-            Path.GetFullPath(Path.Combine(baseDirectory, "..", "..", "..", "..",
-                "build", "flicker-correct"))
-        };
+            var candidates = new[]
+            {
+                Path.Combine(directory.FullName, "engine", "flicker-correct.exe"),
+                Path.Combine(directory.FullName, "flicker-correct.exe"),
+                Path.Combine(directory.FullName, "build", "Release", "flicker-correct.exe"),
+                Path.Combine(directory.FullName, "build", "flicker-correct.exe")
+            };
 
-        return candidates.FirstOrDefault(File.Exists);
+            var match = candidates.FirstOrDefault(File.Exists);
+            if (match is not null)
+                return match;
+        }
+
+        return null;
     }
 
     private static BitmapImage LoadPreview(string path)
